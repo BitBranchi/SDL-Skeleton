@@ -6,3 +6,4 @@ Check out a brief guide at [GUIDE.md](docs/GUIDE.md) and [DOCUMENTATION.md](docs
 
 # Note
 Don't forget to set `SDL2_Root` path before build with CMake.
+> You should treat this code as boilerplate not engine.
