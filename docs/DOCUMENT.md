@@ -15,13 +15,21 @@ Hand-written SDL2 skeleton in C++17: one game loop, a follow camera, an immediat
 | Sibling deps | `${SDL2_ROOT}_image`, `${SDL2_ROOT}_ttf`, `${SDL2_ROOT}_mixer`, each with `x86_64-w64-mingw32/` |
 | Assets | `${CMAKE_SOURCE_DIR}/assets` (override with `-DASSETS_SOURCE_DIR=...`), copied next to the exe POST_BUILD |
 | IntelliSense | `.clangd` → `C:/msys64/ucrt64/bin/g++.exe`; `compile_commands.json` is exported |
+| Web (Emscripten) output | `build-web/<Config>/SDL2-Skeleton.html` + `.js`/`.wasm`/`.data` |
+| Web deps | emsdk ports `sdl2`, `sdl2_image:formats=png,jpg`, `sdl2_ttf`, `sdl2_mixer:formats=ogg`; `SDL2_ROOT` is unused |
+| Web assets | preloaded with `--preload-file ${ASSETS_SOURCE_DIR}@assets` (virtual FS, relative paths unchanged) |
 
 ```sh
+# native
 cmake -S . -B build
 cmake --build build -j
+
+# web (emsdk on PATH)
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-web -j
 ```
 
-Asset paths in code are relative (`assets/...`), so run from `build/<Config>` or the repo root.
+Asset paths in code are relative (`assets/...`), so run from `build/<Config>` or the repo root. Web output must be served over HTTP (`python -m http.server` from `build-web/<Config>`); `file://` cannot fetch `.wasm`/`.data`.
 
 ### Single translation unit
 
@@ -37,7 +45,7 @@ Asset paths in code are relative (`assets/...`), so run from `build/<Config>` or
 
 | Path | Role |
 | --- | --- |
-| `src/main.cpp` | Entry point: `init` → `while (loop())` → `kill` |
+| `src/main.cpp` | Entry point: `init` → `while (loop())` → `kill` (web: `emscripten_set_main_loop` → `kill`) |
 | `src/game.cpp` | SDL setup, window/renderer ownership, frame loop, demo screen, shutdown |
 | `src/camera.h` | `Camera` follow/zoom/bounds state, `CameraView` world→screen transform + culling, `drawSprite` |
 | `src/input.h` | Keyboard/mouse snapshot with per-frame edge detection |
@@ -65,9 +73,11 @@ main()
 └── Game::kill()
 ```
 
+On web the loop is `emscripten_set_main_loop(frame, 0, 1)`; `frame` calls `Game::loop()` and, when it returns false, cancels the loop and calls `Game::kill()`.
+
 ### `Game::init()` — strict order
 
-1. `SDL_Init(SDL_INIT_EVERYTHING)`
+1. `SDL_Init(SDL_INIT_EVERYTHING)` (on web, `SDL_INIT_HAPTIC` is masked out — the port has no haptics)
 2. `SDL_CreateWindow` (`SDL_WINDOW_SHOWN`, centered, 1000×600) and `SDL_CreateRenderer` (`ACCELERATED | PRESENTVSYNC`)
 3. `IMG_Init(PNG | JPG)`
 4. `Mix_Init(OGG)`, `Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048)` (master volume 50 %)

@@ -11,6 +11,16 @@ cmake --build build -j
 
 Choose the config with `-DCMAKE_BUILD_TYPE=Debug` or `Release` (default). Output is `build/<Config>/SDL2-Skeleton.exe`; run from `build/<Config>` or the repo root since asset paths are relative. `POST_BUILD` copies `assets/` next to the exe; Debug also copies the SDL DLLs, while Release links static SDL with `-static`. Prefer Debug for iteration.
 
+### Web (Emscripten)
+Requires emsdk with `emcc`/`emcmake` on `PATH`. `SDL2_ROOT` is not used on web: SDL2, image (PNG/JPG), ttf and mixer (OGG) come from emsdk ports.
+
+```sh
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-web -j
+```
+
+Output is `build-web/<Config>/SDL2-Skeleton.html` (+ `.js`, `.wasm`, `.data`). `assets/` is preloaded into the virtual FS, so relative `assets/...` paths work unchanged. Serve the output folder over HTTP, for example `python -m http.server 8000` from `build-web/Debug`; opening the `.html` via `file://` cannot load the `.wasm`/`.data`.
+
 ## Structure
 Only `src/main.cpp` is compiled, and it includes `src/game.cpp`. Lifecycle is `Game::init()` → `Game::loop()` → `Game::kill()`. Assets are registered by ID in `texture.h` / `sound.h`. UI is header-only under `src/ui/`.
 

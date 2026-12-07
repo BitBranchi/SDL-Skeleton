@@ -2,6 +2,7 @@
 #include "input.h"
 #include "resource_manager.h"
 #include "sound_manager.h"
+#include "texture.h"
 #include "ui/ImState.h"
 #include "ui/core/UIDraw.h"
 #include "util/vector2.hpp"
@@ -50,6 +51,8 @@ bool loop() {
   UI::beginFrame(UI::readMouse(), dt);
 
   // <-- Your update code here
+  SDL_Rect mou{static_cast<int>(Input::mousePos.x), static_cast<int>(Input::mousePos.y), 40, 40};
+  SDL_RenderCopy(RENDERER, ResourceManager::get(TextureID::NoTexture), NULL, &mou);
 
   // Camera follows CAMERA.target; every world draw uses VIEW.
   CAMERA.update(dt);
@@ -67,21 +70,27 @@ bool loop() {
 // Game::init initializes every component. Call it once before the loop starts.
 // Returns false on failure.
 bool init() {
-  if (SDL_Init(SDL_INIT_EVERYTHING) < 0) {
-    std::cout << "Failed to init SDL2 : " << SDL_GetError();
+  // The Emscripten SDL2 port has no haptic/force-feedback subsystem.
+#ifdef __EMSCRIPTEN__
+  const Uint32 INIT_FLAGS = SDL_INIT_EVERYTHING & ~SDL_INIT_HAPTIC;
+#else
+  const Uint32 INIT_FLAGS = SDL_INIT_EVERYTHING;
+#endif
+  if (SDL_Init(INIT_FLAGS) < 0) {
+    std::cout << "Failed to init SDL2 : " << SDL_GetError() << "\n";
     return false;
   }
 
   // -------- Init Window and Renderer --------
   WINDOW = SDL_CreateWindow(TITLE.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_DIMENSION[0], SCREEN_DIMENSION[1], SDL_WINDOW_SHOWN);
   if (!WINDOW) {
-    std::cout << "Failed creating window : " << SDL_GetError();
+    std::cout << "Failed creating window : " << SDL_GetError() << "\n";
     return false;
   }
   RENDERER = SDL_CreateRenderer(
       WINDOW, 0, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
   if (!RENDERER) {
-    std::cout << "Failed creating renderer : " << SDL_GetError();
+    std::cout << "Failed creating renderer : " << SDL_GetError() << "\n";
     return false;
   }
   // -------- Init other SDL2 extensions --------
@@ -89,23 +98,23 @@ bool init() {
   int FLAGS = IMG_INIT_PNG | IMG_INIT_JPG;
   int INITTED = IMG_Init(FLAGS);
   if ((INITTED & FLAGS) != FLAGS) {
-    std::cout << "Failed to init SDL_Image : " << IMG_GetError();
+    std::cout << "Failed to init SDL_Image : " << IMG_GetError() << "\n";
     return false;
   }
   FLAGS = MIX_INIT_OGG;
   INITTED = Mix_Init(FLAGS);
   if ((FLAGS & INITTED) != FLAGS) {
-    std::cout << "Failed to init SDL_Mixer : " << Mix_GetError();
+    std::cout << "Failed to init SDL_Mixer : " << Mix_GetError() << "\n";
     return false;
   }
   if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) < 0) {
-    std::cout << "Failed to open audio : " << Mix_GetError();
+    std::cout << "Failed to open audio : " << Mix_GetError() << "\n";
     return false;
   }
   Mix_Volume(-1, (50.0f / 100.0f) * 128.0f); // Temp
 
   if (TTF_Init() < 0) {
-    std::cout << "Failed to init SDL_TTF : " << TTF_GetError();
+    std::cout << "Failed to init SDL_TTF : " << TTF_GetError() << "\n";
     return false;
   }
 

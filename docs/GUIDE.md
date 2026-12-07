@@ -19,6 +19,22 @@ build/Debug/SDL2-Skeleton.exe
 
 Requirements: `SDL2_ROOT` set to the SDL2 dev root (e.g. `E:\SDL2`), with sibling `_image`, `_ttf`, `_mixer` directories. Release links SDL statically; Debug links DLLs and copies them next to the exe. `assets/` is copied POST_BUILD, so edits to assets need a rebuild (or copy them by hand while iterating).
 
+### Web build (Emscripten)
+
+Requires emsdk with `emcc`/`emcmake` on `PATH`. `SDL2_ROOT` is ignored here; SDL2, image (PNG/JPG), ttf and mixer (OGG) come from emsdk ports.
+
+```sh
+# one-time configure, then build
+emcmake cmake -S . -B build-web -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-web -j
+
+# serve the output folder over HTTP (file:// cannot load .wasm/.data)
+cd build-web/Debug && python -m http.server 8000
+# open http://localhost:8000/SDL2-Skeleton.html
+```
+
+Output is `SDL2-Skeleton.html` plus `.js`, `.wasm` and `.data`. `assets/` is preloaded into the virtual FS, so relative `assets/...` paths keep working and asset additions need a rebuild. The frame loop runs through `emscripten_set_main_loop`, so there is no blocking `while (Game::loop())` on web; `-sASSERTIONS=2` is enabled for Debug.
+
 ---
 
 ## 2. The frame you must not break
@@ -412,6 +428,7 @@ drawSprite(RENDERER, tex, nullptr, world, VIEW);
 | Sprites or UI appear offset/scroll with the world | Mixing coordinate spaces — sprites need `VIEW`/`drawSprite`, UI needs `UI::Draw` |
 | New code "not found" by the compiler | Only `main.cpp` is compiled; new `.cpp` files need `SOURCE_FILES` and a removed `#include` |
 | Asset not found at runtime | Working directory is not `build/<Config>` or the repo root, or the asset was added after the last POST_BUILD copy |
+| Web build: CORS error / failed fetch of `.wasm` or `.data` | The `.html` was opened via `file://`; serve `build-web/<Config>` over HTTP instead |
 
 ---
 
