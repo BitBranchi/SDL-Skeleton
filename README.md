@@ -28,4 +28,4 @@ Only `src/main.cpp` is compiled, and it includes `src/game.cpp`. Lifecycle is `G
 Check out a brief guide at [GUIDE.md](docs/GUIDE.md) and [DOCUMENT.md](docs/DOCUMENT.md).
 
 ## Note
-> You should treat this code as boilerplate not engine.
+You should **treat this code as boilerplate** not engine.
