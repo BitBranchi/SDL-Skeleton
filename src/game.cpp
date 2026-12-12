@@ -1,6 +1,7 @@
 #include "camera.h"
 #include "input.h"
 #include "resource_manager.h"
+#include "sound.h"
 #include "sound_manager.h"
 #include "texture.h"
 #include "ui/ImState.h"
@@ -10,6 +11,7 @@
 #include <SDL.h>
 #include <SDL_image.h>
 #include <SDL_mixer.h>
+#include <SDL_mouse.h>
 #include <SDL_render.h>
 #include <SDL_ttf.h>
 #include <SDL_video.h>
@@ -51,8 +53,6 @@ bool loop() {
   UI::beginFrame(UI::readMouse(), dt);
 
   // <-- Your update code here
-  SDL_Rect mou{static_cast<int>(Input::mousePos.x), static_cast<int>(Input::mousePos.y), 40, 40};
-  SDL_RenderCopy(RENDERER, ResourceManager::get(TextureID::NoTexture), NULL, &mou);
 
   // Camera follows CAMERA.target; every world draw uses VIEW.
   CAMERA.update(dt);
