@@ -1,8 +1,10 @@
 #include "camera.h"
 #include "input.h"
 #include "resource_manager.h"
+#include "sound.h"
 #include "sound_manager.h"
 #include "ui/ImState.h"
+#include "ui/ImWidgets.h"
 #include "ui/core/UIDraw.h"
 #include "util/vector2.hpp"
 
@@ -21,7 +23,7 @@ std::string TITLE = "SDL2";
 SDL_Window *WINDOW = nullptr;
 SDL_Renderer *RENDERER = nullptr;
 SDL_Event EVENT;
-const int SCREEN_DIMENSION[2] = {1000, 600};
+const int SCREEN_DIMENSION[2] = {1600, 900};
 Camera CAMERA;
 CameraView VIEW;
 const float PERFORMANCE_FREQUENCY = SDL_GetPerformanceFrequency();
