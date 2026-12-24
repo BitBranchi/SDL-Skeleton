@@ -1,9 +1,7 @@
 #include "camera.h"
 #include "input.h"
 #include "resource_manager.h"
-#include "sound.h"
 #include "sound_manager.h"
-#include "texture.h"
 #include "ui/ImState.h"
 #include "ui/core/UIDraw.h"
 #include "util/vector2.hpp"
@@ -47,7 +45,8 @@ bool loop() {
 
   // Game Update
   const Uint64 current_tick = SDL_GetPerformanceCounter();
-  const float dt = static_cast<float>(current_tick - last_tick) / PERFORMANCE_FREQUENCY; // Delta Time
+  const float dt = static_cast<float>(current_tick - last_tick) /
+                   PERFORMANCE_FREQUENCY; // Delta Time
   last_tick = current_tick;
   Input::update();
   UI::beginFrame(UI::readMouse(), dt);
@@ -82,7 +81,9 @@ bool init() {
   }
 
   // -------- Init Window and Renderer --------
-  WINDOW = SDL_CreateWindow(TITLE.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_DIMENSION[0], SCREEN_DIMENSION[1], SDL_WINDOW_SHOWN);
+  WINDOW = SDL_CreateWindow(TITLE.c_str(), SDL_WINDOWPOS_CENTERED,
+                            SDL_WINDOWPOS_CENTERED, SCREEN_DIMENSION[0],
+                            SCREEN_DIMENSION[1], SDL_WINDOW_SHOWN);
   if (!WINDOW) {
     std::cout << "Failed creating window : " << SDL_GetError() << "\n";
     return false;
@@ -131,7 +132,8 @@ bool init() {
   return true;
 }
 
-// Game::kill tears down components in reverse init order. Call it once on shutdown.
+// Game::kill tears down components in reverse init order. Call it once on
+// shutdown.
 void kill() {
   SoundManager::kill();
   UI::kill();
