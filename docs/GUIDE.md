@@ -45,12 +45,13 @@ Every frame needs this order. `Game::loop()` already does it; keep it if you res
 Input::update();                          // 1. snapshot input
 UI::beginFrame(UI::readMouse(), dt);      // 2. reset draw stack, store mouse + dt
 
-// ... game logic ...
+// ... game logic: move CAMERA.target, adjust CAMERA.zoom ...
 
 CAMERA.update(dt);                        // 3. smooth the camera toward its target
 VIEW = CameraView(CAMERA);                // 4. snapshot the world->screen transform
 
-// ... world drawing (drawSprite with VIEW) and UI drawing ...
+// ... particle spawn/update (emit at VIEW.toWorld(mouse)) ...
+// ... world drawing (drawSprite + particles.draw with VIEW), then UI drawing ...
 
 SDL_RenderPresent(RENDERER);              // 5. present
 UI::endFrame();                           // 6. asserts the transform stack is balanced
@@ -59,7 +60,7 @@ Input::lateUpdate();                      // 7. current -> previous for edge det
 
 * `dt` comes from `SDL_GetPerformanceCounter()`; use it for anything time-based.
 * Draw **before** `SDL_RenderPresent()`.
-* Update `VIEW` after gameplay and before any world draw, so every sprite uses the same transform.
+* Update `VIEW` after gameplay and before any world draw, so every sprite/particle uses the same transform.
 * If `UI::endFrame()` trips its assert, a `Draw::push()` has no matching `pop()` (or a `Draw::Scope` outlived the frame).
 
 ---
@@ -360,7 +361,7 @@ SDL_FPoint fp = a.toSDLFPoint();
 ```
 
 ```cpp
-#include "util/randomizer.h"   // not included by game.cpp yet
+#include "util/randomizer.h"   // already used by particle.h
 
 Random rng(1234);                  // seed it for reproducible runs
 int damage   = rng.range(5, 10);   // inclusive
@@ -397,13 +398,53 @@ drawSprite(RENDERER, tex, nullptr, world, VIEW);
 ```
 
 * `CAMERA.pos` is the camera center in world space; `VIEW.origin` is the top-left world point. They are different.
-* Mouse → world: `Vector2f world = VIEW.toWorld(Vector2f(Input::getMousePos()));`
+* Mouse → world: `Vector2i m = Input::getMousePos(); Vector2f world = VIEW.toWorld(Vector2f{static_cast<float>(m.x), static_cast<float>(m.y)});`
 * `drawSprite` culls, transforms, snaps to whole pixels and draws. Pass `false` as the last argument for sub-pixel motion.
 * UI drawn with `UI::Draw`/widgets is screen space and ignores the camera. Do not mix the two coordinate spaces.
 
 ---
 
-## 13. Screen changes
+## 13. Camera-aware particles
+
+`src/particle.h` provides `Particle` + `ParticleEmitter`. Particles simulate in **world space** and draw through `CameraView`, so they pan, zoom and cull with the world automatically. `Game::init()` configures the demo emitter in `configureParticles()`; hold LMB to emit continuously, click/`Space` for a burst, `WASD`/arrows to pan, `Q`/`E`/wheel to zoom, `R` to reset, `C` to clear.
+
+```cpp
+#include "particle.h"
+
+ParticleEmitter sparks;                 // e.g. a member of Game
+sparks.texture    = TextureID::KnobBright;
+sparks.maxParticles = 1000;
+sparks.emitRate   = 60.0f;              // continuous particles/sec (0 = burst only)
+sparks.lifeMin    = 0.4f; sparks.lifeMax = 1.0f;
+sparks.speedMin   = 40.0f; sparks.speedMax = 180.0f;
+sparks.sizeMin    = 8.0f;  sparks.sizeMax = 20.0f; // world units
+sparks.colorStart = {255, 220, 120, 255};
+sparks.colorEnd   = {255, 80, 40, 0};
+sparks.pixelSnap  = false;
+
+// In the frame loop, after VIEW = CameraView(CAMERA):
+Vector2i mouse = Input::getMousePos();
+Vector2f world = VIEW.toWorld(
+    Vector2f{static_cast<float>(mouse.x), static_cast<float>(mouse.y)});
+
+if (Input::isMouseButtonPressed(SDL_BUTTON_LEFT))
+  sparks.burst(30, world);              // one-shot
+sparks.emitRate = Input::isMouseButtonHeld(SDL_BUTTON_LEFT) ? 120.0f : 0.0f;
+sparks.update(dt, world);               // rate emission + physics/death
+
+// World pass (before UI and SDL_RenderPresent):
+sparks.draw(RENDERER, VIEW);
+```
+
+* `burst(n, origin)` spawns `n` particles immediately; `emitRate` in `update(dt, origin)` handles continuous emission and sets it back to `0` to stop.
+* `origin` is a **world** point — use `VIEW.toWorld(...)` to spawn at the cursor.
+* Sizes are world units, so zoom scales particles along with sprites; set `pixelSnap = true` for crisp pixel-art motion.
+* `ParticleEmitter` owns a `Random`; seed `sparks.rng` for reproducible bursts.
+* Call `draw()` in the world pass (before UI). It restores texture color/alpha mods because cached textures are shared.
+
+---
+
+## 14. Screen changes
 
 * Keep per-screen widget state minimal — widgets only cache hover/press animations and text. If you want a fresh screen to animate from zero, call `UI::clearState()`; it drops every cached text texture too, so it is cheap only on transitions.
 * `clearState()` is safe while the renderer exists (i.e. not after `Game::kill()`).
@@ -411,7 +452,7 @@ drawSprite(RENDERER, tex, nullptr, world, VIEW);
 
 ---
 
-## 14. Common mistakes
+## 15. Common mistakes
 
 | Symptom | Cause |
 | --- | --- |
@@ -425,14 +466,16 @@ drawSprite(RENDERER, tex, nullptr, world, VIEW);
 | Everything disappears after `setTheme` | Theme was a local variable; it must be a global/`constexpr` object |
 | Hover flicker on a squishing button | Do not hit-test the animated rect — use the base rect (widgets already do) |
 | Camera does not move | `CAMERA.target` was never set, or `CAMERA.update(dt)` / `VIEW = CameraView(CAMERA)` is missing from the frame |
-| Sprites or UI appear offset/scroll with the world | Mixing coordinate spaces — sprites need `VIEW`/`drawSprite`, UI needs `UI::Draw` |
+| Sprites or UI appear offset/scroll with the world | Mixing coordinate spaces — sprites/particles need `VIEW`/`drawSprite`/`particles.draw`, UI needs `UI::Draw` |
+| Particles don't pan/zoom with the world or spawn at the wrong place | Emit origin must be world-space (`VIEW.toWorld(mouse)`) and `draw()` must receive this frame's `VIEW` |
+| Particles tint/fade other textures | Custom texture drawing must restore `SDL_SetTextureColorMod`/`AlphaMod` (particles do this; cached textures are shared) |
 | New code "not found" by the compiler | Only `main.cpp` is compiled; new `.cpp` files need `SOURCE_FILES` and a removed `#include` |
 | Asset not found at runtime | Working directory is not `build/<Config>` or the repo root, or the asset was added after the last POST_BUILD copy |
 | Web build: CORS error / failed fetch of `.wasm` or `.data` | The `.html` was opened via `file://`; serve `build-web/<Config>` over HTTP instead |
 
 ---
 
-## 15. Where to put new code
+## 16. Where to put new code
 
 * Gameplay state belongs in `Game` (or a `Game::State`-style struct) inside `game.cpp`, so it does not pollute the UI toolkit.
 * Reusable helpers go in headers under `src/` (or `src/util/`), written as `inline` definitions.

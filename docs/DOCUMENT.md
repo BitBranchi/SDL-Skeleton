@@ -1,6 +1,6 @@
 # SDL2-Skeleton — Documentation & Reference
 
-Hand-written SDL2 skeleton in C++17: one game loop, a follow camera, an immediate-mode UI toolkit, texture/audio caches and a small math/util layer. Everything is header-only apart from `src/main.cpp` (which pulls in `src/game.cpp`).
+Hand-written SDL2 skeleton in C++17: one game loop, a follow camera, a world-space particle emitter, an immediate-mode UI toolkit, texture/audio caches and a small math/util layer. Everything is header-only apart from `src/main.cpp` (which pulls in `src/game.cpp`).
 
 ---
 
@@ -46,8 +46,9 @@ Asset paths in code are relative (`assets/...`), so run from `build/<Config>` or
 | Path | Role |
 | --- | --- |
 | `src/main.cpp` | Entry point: `init` → `while (loop())` → `kill` (web: `emscripten_set_main_loop` → `kill`) |
-| `src/game.cpp` | SDL setup, window/renderer ownership, frame loop, demo screen, shutdown |
+| `src/game.cpp` | SDL setup, window/renderer ownership, frame loop, particle + camera demo, shutdown |
 | `src/camera.h` | `Camera` follow/zoom/bounds state, `CameraView` world→screen transform + culling, `drawSprite` |
+| `src/particle.h` | `Particle` + `ParticleEmitter`: world-space simulation, burst/continuous emission, camera-aware drawing |
 | `src/input.h` | Keyboard/mouse snapshot with per-frame edge detection |
 | `src/texture.h` | `TextureID` enum + `TexturePaths` table (+ `static_assert` size check) |
 | `src/resource_manager.h` | Lazy `SDL_Texture` cache |
@@ -58,9 +59,9 @@ Asset paths in code are relative (`assets/...`), so run from `build/<Config>` or
 | `src/ui/ImState.h` | Per-frame state, per-widget state map, hover/press animation, text caching, query helpers |
 | `src/ui/ImWidgets.h` | Widgets: `panel`, `image`, `label`, `button`, `toggle`, `slider`, `progressBar` |
 | `src/util/vector2.hpp` | `Vector2<T>` math type with SDL interop |
-| `src/util/randomizer.h` | Deterministic `Random` (xoshiro256**) utility — not yet included by the game |
+| `src/util/randomizer.h` | Deterministic `Random` (xoshiro256**) utility — used by `ParticleEmitter` |
 
-Dependency direction: `UI.h` → `ui/ImWidgets.h` → `ui/ImState.h` → `ui/core/UICore.h` → `texture.h` / `resource_manager.h` / `input.h`.
+Dependency direction: `UI.h` → `ui/ImWidgets.h` → `ui/ImState.h` → `ui/core/UICore.h` → `texture.h` / `resource_manager.h` / `input.h`. `particle.h` → `camera.h` / `resource_manager.h` / `util/randomizer.h` / `ui/core/UITypes.h`.
 
 ---
 
@@ -78,14 +79,15 @@ On web the loop is `emscripten_set_main_loop(frame, 0, 1)`; `frame` calls `Game:
 ### `Game::init()` — strict order
 
 1. `SDL_Init(SDL_INIT_EVERYTHING)` (on web, `SDL_INIT_HAPTIC` is masked out — the port has no haptics)
-2. `SDL_CreateWindow` (`SDL_WINDOW_SHOWN`, centered, 1000×600) and `SDL_CreateRenderer` (`ACCELERATED | PRESENTVSYNC`)
+2. `SDL_CreateWindow` (`SDL_WINDOW_SHOWN`, centered, 1600×900) and `SDL_CreateRenderer` (`ACCELERATED | PRESENTVSYNC`)
 3. `IMG_Init(PNG | JPG)`
 4. `Mix_Init(OGG)`, `Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048)` (master volume 50 %)
 5. `TTF_Init()`
-6. Configure `CAMERA` (deadzone, `viewSize`, world bounds)
+6. Configure `CAMERA` (deadzone, `viewSize`, world bounds, start position)
 7. `ResourceManager::init(renderer)`
 8. `UI::init(renderer)`, `UI::Draw::initNineSlice()`
 9. `SoundManager::init()`
+10. `configureParticles()` (demo emitter defaults)
 
 Each step prints to `std::cout` and returns `false` on failure; `init` is call-once.
 
@@ -93,19 +95,22 @@ Each step prints to `std::cout` and returns `false` on failure; `init` is call-o
 
 ```
 poll events (SDL_QUIT → return false)
-clear to black
+clear
 dt = (now - last_tick) / SDL_GetPerformanceFrequency()
 Input::update()                     // snapshot keyboard + mouse
 UI::beginFrame(UI::readMouse(), dt) // store mouse/dt, reset draw stack
-[game logic / widgets]
+[game logic: camera target, zoom]
 CAMERA.update(dt)                   // smooth toward CAMERA.target
 VIEW = CameraView(CAMERA)           // snapshot transform for this frame
+[game logic: particle spawn/update using VIEW.toWorld(mouse)]
+[world drawing: grid/markers, particles.draw(RENDERER, VIEW)]
+[UI / HUD drawing: screen space]
 SDL_RenderPresent()
 UI::endFrame()                      // assert transform stack balanced
 Input::lateUpdate()                 // current → previous for next frame
 ```
 
-Draw calls must happen **before** `SDL_RenderPresent()`; anything drawn after it lands in the next frame. Camera updates run after gameplay has moved things and before any world drawing, so every draw sees the same `VIEW`.
+Draw calls must happen **before** `SDL_RenderPresent()`; anything drawn after it lands in the next frame. Camera updates run after gameplay has moved things and before any world drawing, so every draw sees the same `VIEW`. The interactive demo in `game.cpp` uses `WASD`/arrows to pan, `Q`/`E` or wheel to zoom, `LMB` hold for continuous emission, click/`Space` for a burst, `R` to reset and `C` to clear.
 
 ### `Game::kill()` — reverse order
 
@@ -120,9 +125,11 @@ Draw calls must happen **before** `SDL_RenderPresent()`; anything drawn after it
 | `Game::TITLE` | `std::string` | Window title, `"SDL2"` |
 | `Game::WINDOW` / `Game::RENDERER` | `SDL_Window*` / `SDL_Renderer*` | Owned by the game; passed to the other modules |
 | `Game::EVENT` | `SDL_Event` | Polled in `loop()` |
-| `Game::SCREEN_DIMENSION` | `const int[2]` | `{1000, 600}` |
+| `Game::SCREEN_DIMENSION` | `const int[2]` | `{1600, 900}` |
 | `Game::PERFORMANCE_FREQUENCY`, `last_tick` | `float`, `Uint64` | Delta-time source |
 | `Game::CAMERA` / `Game::VIEW` | `Camera` / `CameraView` | Follow state and this frame's world→screen snapshot |
+| `Game::particles` | `ParticleEmitter` | Demo emitter; configured in `configureParticles()` |
+| `Game::zoomTarget` | `float` | Smoothly interpolated into `CAMERA.zoom` (clamped to `[0.25, 4]`) |
 
 ---
 
@@ -434,7 +441,7 @@ Integer instantiations still expose float-ish helpers (`length`, `angle`, `rotat
 
 ### 9.2 `Random` (`util/randomizer.h`)
 
-Header-only, xoshiro256** seeded through SplitMix64, unbiased integer sampling, no `rand()`/`std::shuffle`/standard distributions. Deterministic for a given seed across compilers. A global instance `rng` exists; the header is currently not included anywhere in the game.
+Header-only, xoshiro256** seeded through SplitMix64, unbiased integer sampling, no `rand()`/`std::shuffle`/standard distributions. Deterministic for a given seed across compilers. `ParticleEmitter` owns one `Random` instance for its spawn ranges.
 
 | Member | Returns | Notes |
 | --- | --- | --- |
@@ -512,7 +519,63 @@ drawSprite(RENDERER, texture, &src, worldRect, VIEW, false); // smooth/sub-pixel
 
 ---
 
-## 11. Invariants & gotchas
+## 11. Particles — `particle.h`
+
+`Particle` and `ParticleEmitter` are plain structs (OOP shell around a contiguous `std::vector<Particle>`), following the same pattern as `Camera`. Particles live in **world space**; `draw()` uses `CameraView` for culling and world→screen conversion, so panning, zooming and off-screen culling work with no extra code.
+
+### 11.1 `Particle`
+
+| Member | Notes |
+| --- | --- |
+| `pos`, `vel`, `accel` | `Vector2f` world position, velocity (world units/sec), acceleration |
+| `life`, `maxLife` | Remaining and initial lifetime in seconds; `alive()` is `life > 0 && maxLife > 0` |
+| `sizeStart`, `sizeEnd` | Square side length in **world units**, linearly interpolated over life |
+| `rotation`, `rotSpeed` | Degrees and degrees/sec |
+| `colorStart`, `colorEnd` | `SDL_Color` interpolated over life (RGB tint + alpha fade) |
+| `texture` | `TextureID`; `NoTexture` falls back to a solid tinted `SDL_RenderFillRectF` |
+
+### 11.2 `ParticleEmitter`
+
+| Member / method | Description |
+| --- | --- |
+| `particles`, `maxParticles` | Storage and hard cap (default `1024`); dead particles are removed by swap-pop (no stable ordering) |
+| `emitRate`, `accumulator` | Continuous particles/sec (`0` = manual only); fractional remainder carries across frames |
+| Spawn ranges | `lifeMin/Max`, `speedMin/Max`, `angleMin/Max` (degrees, `0` = +X), `sizeMin/Max`, `sizeEndMin/Max`, `spawnOffsetMin/Max`, `accelMin/Max`, `rotSpeedMin/Max` |
+| `colorStart`, `colorEnd`, `texture`, `pixelSnap` | Applied to every spawned particle; `pixelSnap` uses `UI::snap` on the screen rect (default `false` for smooth motion) |
+| `rng` | Owned `Random`; seed it for reproducible bursts |
+| `makeParticle(Vector2f origin)` | Builds one particle from the ranges without storing it |
+| `spawn(const Particle&)` | Adds one manually constructed particle (respects `maxParticles`) |
+| `burst(int n, Vector2f origin)` | One-shot spawn of `n` particles, capped by `maxParticles` |
+| `update(float dt, Vector2f origin)` | Emits by `emitRate`, then integrates `vel`/`pos`/`rotation` and ages/removes dead particles |
+| `draw(SDL_Renderer*, const CameraView&)` | Culls each world rect with `view.visibleRect`, converts with `view.toScreen`, draws textured quads via `SDL_RenderCopyExF` with color/alpha mod (restored afterwards) or a tinted filled rect |
+| `clear()`, `count()`, `empty()` | Reset (also zeroes `accumulator`) and inspect |
+
+Typical usage (see `Game::loop()` for the full demo):
+
+```cpp
+ParticleEmitter sparks;
+sparks.texture = TextureID::KnobBright;
+sparks.emitRate = 60.0f;
+sparks.colorStart = {255, 220, 120, 255};
+sparks.colorEnd   = {255, 80, 40, 0};
+
+// Each frame, after VIEW is updated:
+Vector2f mouseWorld = VIEW.toWorld(Vector2f(Input::getMousePos()));
+if (Input::isMouseButtonPressed(SDL_BUTTON_LEFT))
+  sparks.burst(30, mouseWorld);
+sparks.update(dt, mouseWorld);
+
+// In the world drawing pass (before UI / present):
+sparks.draw(RENDERER, VIEW);
+```
+
+* `emitRate` is an emitter setting, not a toggle: set it to `0` to stop continuous emission; `burst()` works regardless.
+* Sizes are in world units, so `CAMERA.zoom` scales particles along with the rest of the world.
+* Textures come from `ResourceManager`; `draw()` restores `SDL_SetTextureColorMod` / `SDL_SetTextureAlphaMod` to `255` after each textured particle because cached textures are shared (see Invariant 7).
+
+---
+
+## 12. Invariants & gotchas
 
 1. **One translation unit.** Only `src/main.cpp` is compiled; it includes `game.cpp`.
 2. **Init order matters.** Renderer → `CAMERA` config → `ResourceManager::init` → `UI::init` → `UI::Draw::initNineSlice` → `SoundManager::init`. Shutdown is the reverse, and `UI::kill()` must precede `SDL_DestroyRenderer()`.
@@ -525,5 +588,5 @@ drawSprite(RENDERER, texture, &src, worldRect, VIEW, false); // smooth/sub-pixel
 9. **Asset tables are compile-time checked.** Adding an ID without a path (or vice versa) fails the `static_assert`.
 10. **Single music track.** SDL_mixer streams one `Mix_Music` at a time; `isMusicPlaying()` is also true while paused.
 11. **`ensurePanelRect` / `panelRect[9]` / `PANEL_BORDER` are legacy.** The current nine-slice path queries the texture itself and ignores them.
-12. **`util/randomizer.h` is not wired in.** Include it manually where you need RNG; `input.h` pulls in `util/vector2.hpp` transitively.
-13. **World space vs screen space.** `drawSprite` applies `VIEW`; `UI::Draw` does not. Do not feed world coordinates to UI widgets or raw coordinates to `drawSprite`.
+12. **`util/randomizer.h` is used by `particle.h`.** Include it manually elsewhere where you need RNG; `input.h` pulls in `util/vector2.hpp` transitively.
+13. **World space vs screen space.** `drawSprite` and `ParticleEmitter::draw` apply `VIEW`; `UI::Draw` does not. Do not feed world coordinates to UI widgets or raw coordinates to `drawSprite`.
